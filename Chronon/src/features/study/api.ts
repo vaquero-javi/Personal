@@ -286,12 +286,18 @@ const ROUND = 15
 
 /**
  * Rehace el calendario desde ahora con lo que de verdad se ha hecho.
- * - Lo que ya pasó (o ya ha empezado) no se borra nunca: así se puede marcar más tarde si se hizo.
  * - Las sesiones pendientes de días anteriores cuentan como no hechas y se vuelven a repartir.
- * - Las de hoy que ya han empezado se respetan y cuentan como hechas, por si se están haciendo.
  * - Todo lo pendiente desde ahora se borra y se reparte de nuevo.
+ *
+ * Modo normal (reajustes automáticos):
+ * - Lo que ya pasó (o ya ha empezado) no se borra nunca: así se puede marcar más tarde si se hizo.
+ * - Las de hoy que ya han empezado se respetan y cuentan como hechas, por si se están haciendo.
+ *
+ * Modo `full` (botón «Recalcular desde hoy»): solo cuenta lo marcado como hecho. Se borran también
+ * las sesiones sin marcar de días anteriores y las de hoy que ya han empezado, y todo eso se
+ * reparte de nuevo desde ahora junto con lo que quedaba por hacer.
  */
-async function replanBundle(bundle: PlanBundle, settings?: PlanSettings) {
+async function replanBundle(bundle: PlanBundle, settings?: PlanSettings, opts: { full?: boolean } = {}) {
   const { plan, topics } = bundle
   const s = settings ?? plan.settings
   if (settings) unwrap(await supabase.from('study_plans').update({ settings }).eq('id', plan.id))
@@ -299,7 +305,7 @@ async function replanBundle(bundle: PlanBundle, settings?: PlanSettings) {
   const now = new Date()
   const today = format(now, 'yyyy-MM-dd')
   const sessionsToday = bundle.events.filter((e) => e.study_kind !== 'exam' && isSameDay(parseISO(e.start_at), now))
-  const keptToday = sessionsToday.filter((e) => e.completed || parseISO(e.start_at) < now)
+  const keptToday = sessionsToday.filter((e) => e.completed || (!opts.full && parseISO(e.start_at) < now))
   const keptIds = new Set(keptToday.map((e) => e.id))
   const events = bundle.events.map((e) => (keptIds.has(e.id) && !e.completed ? { ...e, completed: true } : e))
 
@@ -318,15 +324,8 @@ async function replanBundle(bundle: PlanBundle, settings?: PlanSettings) {
     from,
     firstDayMinutes: from === today ? firstDayMinutes : undefined,
   })
-  unwrap(
-    await supabase
-      .from('events')
-      .delete()
-      .eq('study_plan_id', plan.id)
-      .eq('completed', false)
-      .neq('study_kind', 'exam')
-      .gte('start_at', now.toISOString()),
-  )
+  const stale = supabase.from('events').delete().eq('study_plan_id', plan.id).eq('completed', false).neq('study_kind', 'exam')
+  unwrap(await (opts.full ? stale : stale.gte('start_at', now.toISOString())))
   await insertInChunks(eventRows(plan, scheduleTimes(result.sessions, s.startTime, from === today ? firstDayStart : undefined)), s)
   return result
 }
@@ -334,7 +333,8 @@ async function replanBundle(bundle: PlanBundle, settings?: PlanSettings) {
 export function useReplan() {
   const invalidate = useInvalidatePlans()
   return useMutation({
-    mutationFn: ({ bundle, settings }: { bundle: PlanBundle; settings?: PlanSettings }) => replanBundle(bundle, settings),
+    mutationFn: ({ bundle, settings, full }: { bundle: PlanBundle; settings?: PlanSettings; full?: boolean }) =>
+      replanBundle(bundle, settings, { full }),
     onSuccess: invalidate,
   })
 }

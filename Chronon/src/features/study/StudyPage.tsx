@@ -141,12 +141,17 @@ function PlanView({ bundle }: { bundle: PlanBundle }) {
   const lap = progress.length ? Math.min(...progress.map((p) => lapState(p).lap)) : 1
   const left = daysUntil(plan.exam_date)
 
-  async function doReplan(settings?: PlanSettings) {
+  async function doReplan(settings?: PlanSettings, full = false) {
     setNotice(null)
     try {
-      const result = await replan.mutateAsync({ bundle, settings })
+      const result = await replan.mutateAsync({ bundle, settings, full })
       setEditing(false)
-      setNotice(result.warnings[0] ?? 'Plan recalculado desde hoy con lo que tienes pendiente.')
+      setNotice(
+        result.warnings[0] ??
+          (full
+            ? 'Plan recalculado desde hoy: lo atrasado sin hacer y lo pendiente se han repartido de nuevo.'
+            : 'Plan recalculado desde hoy con lo que tienes pendiente.'),
+      )
     } catch (err) {
       setNotice((err as Error).message)
     }
@@ -169,7 +174,7 @@ function PlanView({ bundle }: { bundle: PlanBundle }) {
           title={plan.title}
         >
           <div className="flex flex-wrap gap-1.5">
-            <Button size="sm" variant="secondary" onClick={() => doReplan()} disabled={replan.isPending} title="Reparte de nuevo lo que tienes pendiente desde hoy">
+            <Button size="sm" variant="secondary" onClick={() => doReplan(undefined, true)} disabled={replan.isPending} title="Reparte de nuevo desde hoy todo lo que no has marcado como hecho: lo atrasado y lo pendiente">
               <Icon name="refresh" size={14} /> {replan.isPending ? 'Recalculando…' : 'Recalcular desde hoy'}
             </Button>
             <Button size="sm" variant="secondary" onClick={() => setEditing(true)}>
